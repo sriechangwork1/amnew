@@ -1,0 +1,11 @@
+# ใช้เมื่อโฟลเดอร์โปรเจกต์อยู่ใต้ document root (เช่น XAMPP: http://localhost/amnew)
+# ทุกคำขอถูกส่งเข้า public/ เสมอ ไฟล์ .env, storage/, vendor/ ฯลฯ จึงเปิดจากเว็บไม่ได้
+Options -Indexes
+RewriteEngine On
+RewriteRule ^public/ - [L]
+RewriteRule ^(.*)$ public/$1 [L]
+
+# กันไว้อีกชั้นเมื่อ mod_rewrite ไม่ทำงาน
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>
