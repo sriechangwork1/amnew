@@ -62,6 +62,16 @@ final class ZoomApi
         $this->request('DELETE', config('zoom.api_url') . '/meetings/' . rawurlencode($meetingId), ['headers' => ['Authorization' => 'Bearer ' . $this->token()]], [404]);
     }
 
+    /** The host key belongs to the Zoom user, not to one meeting: the old key stops working. */
+    public function setHostKey(string $hostEmail, string $key): void
+    {
+        try {
+            $this->request('PATCH', config('zoom.api_url') . '/users/' . rawurlencode($hostEmail), ['headers' => ['Authorization' => 'Bearer ' . $this->token()], 'json' => ['host_key' => $key]]);
+        } catch (RuntimeException $e) {
+            throw str_contains($e->getMessage(), 'already started') ? new ZoomMeetingRunning('บัญชี Zoom นี้กำลังประชุมอยู่ เปลี่ยน Host Key ไม่ได้จนกว่าจะจบการประชุม') : $e;
+        }
+    }
+
     /** @param array<string, mixed> $options @param int[] $accept @return array<string, mixed> */
     private function request(string $method, string $url, array $options, array $accept = []): array
     {

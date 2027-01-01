@@ -16,7 +16,7 @@ final class HttpZoomTest extends HttpTestCase
     {
         $port = self::port() + 2;
         self::$log = sys_get_temp_dir() . '/amnew-zoom-' . getmypid();
-        $_ENV = ['ZOOM_ENABLED' => 'true', 'ZOOM_OAUTH_URL' => "http://127.0.0.1:{$port}", 'ZOOM_API_URL' => "http://127.0.0.1:{$port}/v2"] + $_ENV;
+        $_ENV = ['ZOOM_ENABLED' => 'true', 'ZOOM_HOST_KEY' => 'true', 'ZOOM_OAUTH_URL' => "http://127.0.0.1:{$port}", 'ZOOM_API_URL' => "http://127.0.0.1:{$port}/v2"] + $_ENV;
         parent::setUpBeforeClass();
         $quiet = [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']];
         self::$processes[] = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", __DIR__ . '/zoom-api.php'], $quiet, $p, __DIR__, ['ZOOM_LOG' => self::$log] + getenv());
@@ -29,7 +29,7 @@ final class HttpZoomTest extends HttpTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach ([self::$log, self::$log . '.down', self::$mail] as $file) {
+        foreach ([self::$log, self::$log . '.down', self::$log . '.started', self::$mail] as $file) {
             @unlink($file);
         }
         $this->db->exec("INSERT INTO zoom_accounts (id, name, host_email) VALUES (1, 'บัญชี 1', 'host1@example.test')");
@@ -40,6 +40,7 @@ final class HttpZoomTest extends HttpTestCase
         parent::tearDownAfterClass();
         @unlink(self::$log);
         @unlink(self::$log . '.down');
+        @unlink(self::$log . '.started');
     }
 
     /** @param array<string, string> $more */
@@ -71,12 +72,35 @@ final class HttpZoomTest extends HttpTestCase
         self::assertSame(2, $account($this->book($c)), 'second account takes the overlap');
         self::assertSame('create', $this->book($c), 'both are busy');
         self::assertSame(1, $account($this->book($c, ['period' => 'afternoon'])));
-        self::assertSame(1, $account($this->book($c, ['period' => 'custom', 'start' => '12:00', 'end' => '13:00'])), 'touching times do not overlap');
+        self::assertSame(2, $account($this->book($c, ['period' => 'custom', 'start' => '12:00', 'end' => '13:00'])), 'touching times do not overlap; the less used account is first');
         self::assertSame('create', $this->book($c, ['date' => '2020-01-07']));
         self::assertSame('create', $this->book($c, ['purpose' => 'ไม่มีในรายการ', 'date' => '2030-01-08']));
         $this->send($c, "/zoom/{$first}/cancel", []);
         self::assertSame(1, $account($this->book($c)), 'a cancelled slot is free again');
         self::assertStringContainsString('08.30–12.00 น.', (string) $c->get('/zoom/schedule?date=2030-01-07')->getBody());
+    }
+
+    public function testChoosingAndChangingTheAccount(): void
+    {
+        $this->db->exec("INSERT INTO zoom_accounts (id, name) VALUES (2, 'บัญชี 2'), (3, 'บัญชี 3')");
+        $c = $this->login('requester');
+        $officer = $this->login('officer');
+        $account = fn (string $id): int => (int) $this->value('SELECT account_id FROM zoom_bookings WHERE id = ' . (int) $id);
+        self::assertSame(2, $account($id = $this->book($c, ['account_id' => '2'])));
+        self::assertSame('create', $this->book($c, ['account_id' => '2']));
+        $page = (string) $c->get('/zoom/create')->getBody();
+        self::assertStringContainsString('บัญชีที่ว่าง: บัญชี 1, บัญชี 3', $page);
+        self::assertSame('create', $this->book($c, ['account_id' => '99']));
+        $this->book($c, ['account_id' => '3']);
+
+        self::assertSame(403, $this->send($c, "/zoom/{$id}/account", ['account_id' => 1])->getStatusCode());
+        $this->send($officer, "/zoom/{$id}/account", ['account_id' => 3]);
+        self::assertSame(2, $account($id), 'account 3 is busy');
+        $this->send($officer, "/zoom/{$id}/account", ['account_id' => 1]);
+        self::assertSame(1, $account($id));
+        $this->send($officer, "/zoom/{$id}/approve", []);
+        $this->send($officer, "/zoom/{$id}/account", ['account_id' => 2]);
+        self::assertSame(1, $account($id), 'the meeting already exists on account 1');
     }
 
     public function testApprovalCreatesAndCancelDeletesTheMeeting(): void
@@ -103,13 +127,68 @@ final class HttpZoomTest extends HttpTestCase
         self::assertStringNotContainsString('zoom.us/j', (string) $other->get('/zoom/schedule?date=2030-01-07')->getBody() . $other->get('/zoom')->getBody());
         $this->send($other, "/zoom/{$id}/cancel", []);
         $this->send($officer, "/zoom/{$id}/meeting", []);
-        self::assertCount(1, $this->calls(), 'no second meeting');
+        self::assertSame(['POST', 'PATCH'], array_column($this->calls(), 0), 'no second meeting');
         $this->send($officer, "/zoom/{$id}/link", ['join_url' => 'https://zoom.us/j/11111111111']);
         self::assertSame('98765432101', $this->value('SELECT meeting_id FROM zoom_bookings'), 'an automatic link is not overwritten');
 
         $this->send($owner, "/zoom/{$id}/cancel", []);
-        self::assertSame(['DELETE', '/v2/meetings/98765432101', null], $this->calls()[1]);
+        self::assertSame(['DELETE', '/v2/meetings/98765432101', null], $this->calls()[2]);
         self::assertSame('cancelled', $this->value('SELECT status FROM zoom_bookings'));
+    }
+
+    public function testHostKeyIsIssuedAtApproval(): void
+    {
+        $c = $this->login('requester');
+        $officer = $this->login('officer');
+        $key = fn (string $id): ?string => $this->value('SELECT host_key FROM zoom_bookings WHERE id = ' . (int) $id);
+        $approve = function (array $more) use ($c, $officer): string {
+            $this->send($officer, '/zoom/' . ($id = $this->book($c, $more)) . '/approve', []);
+            return $id;
+        };
+        $keys = fn (): array => array_values(array_filter($this->calls(), static fn (array $call): bool => $call[0] === 'PATCH'));
+
+        $a = $approve([]);
+        $first = (string) $key($a);
+        self::assertMatchesRegularExpression('/^\d{6}$/', $first);
+        self::assertSame([['PATCH', '/v2/users/host1@example.test', ['host_key' => $first]]], $keys());
+        self::assertStringContainsString($first, (string) $c->get("/zoom/{$a}")->getBody());
+        self::assertStringNotContainsString($first, (string) $c->get('/zoom')->getBody() . $this->mail());
+
+        $b = $approve(['date' => '2030-01-08']);
+        self::assertSame($first, $key($b), 'the first booker still needs this key');
+        self::assertCount(1, $keys());
+        $this->send($c, "/zoom/{$a}/host-key", []);
+        self::assertCount(1, $keys(), 'a booker cannot replace a key others use');
+        $this->send($officer, "/zoom/{$b}/host-key", []);
+        self::assertNotSame($first, $key($a));
+        self::assertSame([$key($a), $key($a)], [$key($b), $keys()[1][2]['host_key']], 'everybody waiting gets the new key');
+
+        $current = $key($a);
+        touch(self::$log . '.started');
+        $this->send($officer, "/zoom/{$a}/host-key", []);
+        self::assertSame($current, $key($a), 'a running meeting keeps its key');
+        $this->send($c, "/zoom/{$a}/cancel", []);
+        $this->send($c, "/zoom/{$b}/cancel", []);
+        self::assertSame($current, $key($approve(['date' => '2030-01-09'])), 'cannot change now, so the key in Zoom is used');
+        $this->db->exec("UPDATE zoom_bookings SET status = 'cancelled'");
+        unlink(self::$log . '.started');
+        self::assertNotSame($current, $key($approve(['date' => '2030-01-10'])), 'nobody waits: a fresh key');
+    }
+
+    public function testMeetingStandsWhenTheKeyCannotBeSet(): void
+    {
+        touch(self::$log . '.started');
+        $c = $this->login('requester');
+        $id = $this->book($c);
+        $this->send($this->login('officer'), "/zoom/{$id}/approve", []);
+        self::assertNotNull($this->value('SELECT join_url FROM zoom_bookings'));
+        self::assertNull($this->value('SELECT host_key FROM zoom_bookings'));
+        self::assertStringContainsString('zoom.us/j/98765432101', $this->mail());
+        self::assertStringContainsString('ขอรับ Host Key', (string) $c->get("/zoom/{$id}")->getBody());
+        self::assertSame(404, $this->login('other')->get("/zoom/{$id}")->getStatusCode());
+        unlink(self::$log . '.started');
+        $this->send($c, "/zoom/{$id}/host-key", []);
+        self::assertNotNull($this->value('SELECT host_key FROM zoom_bookings'));
     }
 
     public function testZoomFailureThenRetryOrPaste(): void

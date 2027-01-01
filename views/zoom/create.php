@@ -1,5 +1,5 @@
 <?php
-/** @var App\Models\User $user @var array $departments @var bool $hasAccount @var string $date @var array $old @var array $errors */
+/** @var App\Models\User $user @var array $departments @var array $accounts @var string $date @var array $old @var array $errors */
 [$from, $to] = config('zoom.hours');
 $times = [];
 for ($t = $from * 60; $t <= $to * 60; $t += 30) {
@@ -10,7 +10,7 @@ $period = $pick('period', $old === [] ? 'morning' : 'custom');
 $bad = static fn (string $key): string => isset($errors[$key]) ? 'is-invalid' : '';
 $err = static fn (string $key): string => isset($errors[$key]) ? '<div class="invalid-feedback d-block">' . e($errors[$key]) . '</div>' : '';
 ?>
-<?php if (!$hasAccount): ?><div class="alert alert-warning">ยังไม่มีบัญชี Zoom ที่เปิดใช้งาน จึงยังจองไม่ได้ กรุณาแจ้งเจ้าหน้าที่ระบบ</div><?php endif; ?>
+<?php if ($accounts === []): ?><div class="alert alert-warning">ยังไม่มีบัญชี Zoom ที่เปิดใช้งาน จึงยังจองไม่ได้ กรุณาแจ้งเจ้าหน้าที่ระบบ</div><?php endif; ?>
 <form method="post" action="<?= e(url('/zoom')) ?>" class="row g-4" data-period-form novalidate>
     <?= csrf_field() ?>
     <div class="col-lg-8">
@@ -45,6 +45,14 @@ $err = static fn (string $key): string => isset($errors[$key]) ? '<div class="in
                         <?= $err($key) ?>
                     </div>
                 <?php endforeach; ?>
+                <div class="col-12">
+                    <label class="form-label fw-medium" for="account_id">บัญชี Zoom</label>
+                    <select id="account_id" name="account_id" class="form-select <?= $bad('account_id') ?>">
+                        <option value="0">ให้ระบบเลือกบัญชีที่ว่าง (แนะนำ)</option>
+                        <?php foreach ($accounts as $a): ?><option value="<?= (int) $a['id'] ?>" <?= $pick('account_id') === (string) $a['id'] ? 'selected' : '' ?>><?= e($a['name']) ?></option><?php endforeach; ?>
+                    </select>
+                    <?= $err('account_id') ?>
+                </div>
             </div>
         </div>
     </div>
@@ -69,8 +77,8 @@ $err = static fn (string $key): string => isset($errors[$key]) ? '<div class="in
             <?= $err('line_id') ?>
         </div>
         <div class="panel">
-            <p class="small text-secondary mb-3"><i class="fa-solid fa-circle-info me-1"></i> ระบบเลือกบัญชี Zoom ที่ว่างให้ เมื่อเจ้าหน้าที่อนุมัติและมีลิงก์แล้วจะส่งให้ทางอีเมล</p>
-            <button class="btn btn-primary w-100 py-2 fw-medium" <?= $hasAccount ? '' : 'disabled' ?>>ส่งคำขอจอง Zoom</button>
+            <p class="small text-secondary mb-3"><i class="fa-solid fa-circle-info me-1"></i> เมื่อเจ้าหน้าที่อนุมัติและมีลิงก์แล้วจะส่งให้ทางอีเมล</p>
+            <button class="btn btn-primary w-100 py-2 fw-medium" <?= $accounts !== [] ? '' : 'disabled' ?>>ส่งคำขอจอง Zoom</button>
             <a href="<?= e(url('/zoom/schedule')) ?>" class="btn btn-outline-secondary w-100 mt-2">ดูเวลาที่ว่าง</a>
         </div>
     </div>

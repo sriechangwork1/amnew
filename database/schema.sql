@@ -446,6 +446,7 @@ CREATE TABLE IF NOT EXISTS zoom_bookings (
     meeting_id    VARCHAR(20)  NULL,
     passcode      VARCHAR(50)  NULL,
     is_auto       TINYINT(1)   NOT NULL DEFAULT 0, -- 1 = ระบบสร้างห้องผ่าน API
+    host_key      VARCHAR(10)  NULL,               -- key ล่าสุดที่ออกให้การจองนี้ แสดงเฉพาะช่วงประชุม
     created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT chk_zoom_time CHECK (start_time < end_time),

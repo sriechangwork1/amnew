@@ -59,8 +59,10 @@ $router->post('/zoom/settings/accounts', [ZoomSettingController::class, 'save'],
 $router->post('/zoom/settings/accounts/{id}/toggle', [ZoomSettingController::class, 'toggle'], ['auth', 'officer']);
 $router->get('/zoom/{id}', [ZoomBookingController::class, 'show'], ['auth']);
 $router->post('/zoom/{id}/cancel', [ZoomBookingController::class, 'cancel'], ['auth']);
+$router->post('/zoom/{id}/host-key', [ZoomBookingController::class, 'hostKey'], ['auth']);
 $router->post('/zoom/{id}/approve', [ZoomBookingController::class, 'approve'], ['auth', 'officer']);
 $router->post('/zoom/{id}/reject', [ZoomBookingController::class, 'reject'], ['auth', 'officer']);
+$router->post('/zoom/{id}/account', [ZoomBookingController::class, 'move'], ['auth', 'officer']);
 $router->post('/zoom/{id}/meeting', [ZoomBookingController::class, 'createMeeting'], ['auth', 'officer']);
 $router->post('/zoom/{id}/link', [ZoomBookingController::class, 'saveLink'], ['auth', 'officer']);
 

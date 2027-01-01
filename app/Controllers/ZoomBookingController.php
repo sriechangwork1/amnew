@@ -36,7 +36,7 @@ final class ZoomBookingController extends Controller
     public function create(): void
     {
         $this->view('zoom/create', [
-            'pageTitle' => 'ขอจอง Zoom', 'user' => Auth::user(), 'departments' => User::departments(), 'hasAccount' => ZoomAccount::all(true) !== [],
+            'pageTitle' => 'ขอจอง Zoom', 'user' => Auth::user(), 'departments' => User::departments(), 'accounts' => ZoomAccount::all(true),
             'date' => $this->dateOrNull($_GET['date'] ?? null) ?? date('Y-m-d'), 'old' => Session::pull('_old', []), 'errors' => Session::pull('_errors', []),
         ]);
     }
@@ -47,7 +47,7 @@ final class ZoomBookingController extends Controller
         $validator = Validator::make($_POST, [
             'topic' => 'required|string|min:3|max:200', 'purpose' => 'required|in:' . implode(',', config('zoom.purposes')),
             'organization' => 'required|string|max:150', 'phone' => 'required|regex:/^[0-9+() -]{6,30}$/', 'line_id' => 'required|string|max:50',
-            'date' => 'required|date', 'start' => 'required|time', 'end' => 'required|time',
+            'account_id' => 'integer|gte:0', 'date' => 'required|date', 'start' => 'required|time', 'end' => 'required|time',
         ]);
         $errors = $validator->errors();
         if ($errors === [] && $_POST['start'] >= $_POST['end']) {
@@ -62,9 +62,10 @@ final class ZoomBookingController extends Controller
         foreach (['topic', 'purpose', 'organization', 'phone', 'line_id', 'date', 'start', 'end'] as $key) {
             $input[$key] = $this->input($key);
         }
+        $input['account_id'] = (int) $this->input('account_id', '0');
         $result = (new ZoomService())->create($input, Auth::user());
         if (!$result['ok']) {
-            $this->backWithErrors('/zoom/create', ['date' => $result['error']]);
+            $this->backWithErrors('/zoom/create', [$result['field'] ?? 'date' => $result['error']]);
         }
         Session::flash('success', 'ส่งคำขอจอง Zoom แล้ว รอเจ้าหน้าที่พิจารณา');
         redirect('/zoom/' . $result['id']);
@@ -79,6 +80,8 @@ final class ZoomBookingController extends Controller
         $this->view('zoom/show', [
             'pageTitle' => 'รายละเอียดการจอง Zoom', 'b' => $booking, 'isOfficer' => Auth::isOfficer(), 'logs' => ZoomBooking::logs((int) $id),
             'canCancel' => ZoomService::canCancel($booking, Auth::user()), 'ended' => ZoomService::ended($booking),
+            'freeAccounts' => Auth::isOfficer() && ZoomService::canMove($booking) ? ZoomAccount::free($booking['date'], $booking['start'], $booking['end'], (int) $id) : [],
+            'hasKey' => ZoomService::hasHostKey($booking),
             'canAuto' => ZoomService::canAutoCreate($booking), 'old' => Session::pull('_old', []),
         ]);
     }
@@ -105,6 +108,16 @@ final class ZoomBookingController extends Controller
             Session::put('_old', ['join_url' => $this->input('join_url'), 'meeting_id' => $this->input('meeting_id'), 'passcode' => $this->input('passcode')]);
         }
         $this->finish((int) $id, $result, 'บันทึกลิงก์และส่งให้ผู้จองแล้ว');
+    }
+
+    public function move(string $id): void
+    {
+        $this->finish((int) $id, (new ZoomService())->move((int) $id, Auth::user(), (int) $this->input('account_id', '0')), 'เปลี่ยนบัญชี Zoom แล้ว');
+    }
+
+    public function hostKey(string $id): void
+    {
+        $this->finish((int) $id, (new ZoomService())->issueHostKey((int) $id, Auth::user()), 'ได้ Host Key แล้ว');
     }
 
     public function cancel(string $id): void

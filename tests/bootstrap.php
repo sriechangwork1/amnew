@@ -19,7 +19,7 @@ $settings = [
     'LEAVE_MAX_WORKDAYS' => '60', 'LEAVE_MAX_CALENDAR_DAYS' => '120', 'LEAVE_MATERNITY_MAX_WORKDAYS' => '60', 'LEAVE_MATERNITY_MAX_CALENDAR_DAYS' => '120',
     'PERIOD_MORNING' => '08:30-12:00', 'PERIOD_AFTERNOON' => '13:00-16:30', 'PERIOD_FULL' => '08:30-16:30',
     'THAID_ENABLED' => 'true', 'THAID_CLIENT_ID' => 'test-client', 'THAID_CLIENT_SECRET' => 'test-secret', 'THAID_REDIRECT_URI' => '', 'THAID_PID_KEY' => str_repeat('k', 32),
-    'ZOOM_ENABLED' => 'false', 'ZOOM_ACCOUNT_ID' => 'test-account', 'ZOOM_CLIENT_ID' => 'test-client', 'ZOOM_CLIENT_SECRET' => 'test-secret', 'ZOOM_WAITING_ROOM' => 'false',
+    'ZOOM_ENABLED' => 'false', 'ZOOM_ACCOUNT_ID' => 'test-account', 'ZOOM_CLIENT_ID' => 'test-client', 'ZOOM_CLIENT_SECRET' => 'test-secret', 'ZOOM_WAITING_ROOM' => 'false', 'ZOOM_HOST_KEY' => 'false',
     'LEAVE_VACATION_CARRIED_DEFAULT' => '10', 'LEAVE_VACATION_ANNUAL_DEFAULT' => '10',
 ];
 foreach ($settings as $key => $value) {

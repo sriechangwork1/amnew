@@ -44,18 +44,21 @@ final class ZoomAccount extends Model
         self::fetchAll('SELECT id FROM zoom_accounts ORDER BY id FOR UPDATE');
     }
 
-    /** First active account with no pending or approved booking in the slot. $prefer wins when it is free. */
-    public static function firstFree(string $date, string $start, string $end, int $ignoreBooking = 0, int $prefer = 0): ?int
+    /**
+     * Active accounts with no pending or approved booking in the slot. The least used that day comes first,
+     * so meetings are spread out and one that runs late seldom meets the next.
+     * @return array<int, array{id: int, name: string}>
+     */
+    public static function free(string $date, string $start, string $end, int $ignoreBooking = 0): array
     {
-        $row = self::fetchOne(
-            "SELECT a.id FROM zoom_accounts a
+        return self::fetchAll(
+            "SELECT a.id, a.name FROM zoom_accounts a
               WHERE a.is_active = 1 AND NOT EXISTS (
                     SELECT 1 FROM zoom_bookings b
                      WHERE b.account_id = a.id AND b.booking_date = :d AND b.status IN ('pending','approved')
                        AND b.start_time < :end AND b.end_time > :start AND b.id <> :ignore)
-              ORDER BY a.id = :prefer DESC, a.id LIMIT 1",
-            ['d' => $date, 'end' => $end, 'start' => $start, 'ignore' => $ignoreBooking, 'prefer' => $prefer],
+              ORDER BY (SELECT COUNT(*) FROM zoom_bookings c WHERE c.account_id = a.id AND c.booking_date = :d2 AND c.status IN ('pending','approved')), a.id",
+            ['d' => $date, 'end' => $end, 'start' => $start, 'ignore' => $ignoreBooking, 'd2' => $date],
         );
-        return $row === null ? null : (int) $row['id'];
     }
 }

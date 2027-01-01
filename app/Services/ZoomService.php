@@ -43,15 +43,19 @@ final class ZoomService
     }
 
     /**
-     * @param array{topic: string, purpose: string, organization: string, phone: string, line_id: string, date: string, start: string, end: string} $in
+     * @param array{topic: string, purpose: string, organization: string, phone: string, line_id: string, date: string, start: string, end: string, account_id: int} $in  account_id 0 = the system picks
      * @return array{ok: bool, id?: int, error?: string}
      */
     public function create(array $in, User $user): array
     {
         return $this->transaction(static function () use ($in, $user): array {
-            $account = ZoomAccount::firstFree($in['date'], $in['start'], $in['end']);
-            if ($account === null) {
+            $free = array_column(ZoomAccount::free($in['date'], $in['start'], $in['end']), 'name', 'id');
+            if ($free === []) {
                 return ['ok' => false, 'error' => 'บัญชี Zoom ไม่ว่างในช่วงเวลานี้ กรุณาเลือกเวลาอื่น'];
+            }
+            $account = $in['account_id'] ?: array_key_first($free);
+            if (!isset($free[$account])) {
+                return ['ok' => false, 'field' => 'account_id', 'error' => 'บัญชีที่เลือกไม่ว่างในช่วงเวลานี้ บัญชีที่ว่าง: ' . implode(', ', $free)];
             }
             $id = ZoomBooking::insert([
                 'account_id' => $account, 'user_id' => $user->id, 'topic' => $in['topic'], 'purpose' => $in['purpose'],
@@ -75,7 +79,8 @@ final class ZoomService
         }
         $result = $this->transaction(static function () use ($booking, $id, $officer, $remark): array {
             // The account may have been switched off since the request was made.
-            $account = ZoomAccount::firstFree($booking['date'], $booking['start'], $booking['end'], $id, (int) $booking['account_id']);
+            $free = array_column(ZoomAccount::free($booking['date'], $booking['start'], $booking['end'], $id), 'id');
+            $account = in_array($booking['account_id'], $free, true) ? (int) $booking['account_id'] : ($free[0] ?? null);
             if ($account === null) {
                 return ['ok' => false, 'error' => 'ไม่มีบัญชี Zoom ที่เปิดใช้งานและว่างในช่วงเวลานี้'];
             }
@@ -107,7 +112,37 @@ final class ZoomService
         return ['ok' => true];
     }
 
-    /** Create the meeting through the API. Safe to press again after a failure. @return array{ok: bool, error?: string} */
+    /** @param array<string, mixed> $booking */
+    public static function canMove(array $booking): bool
+    {
+        return in_array($booking['status'], ['pending', 'approved'], true) && $booking['join_url'] === null && !self::ended($booking);
+    }
+
+    /** The officer moves a booking to another free account. @return array{ok: bool, error?: string} */
+    public function move(int $id, User $officer, int $accountId): array
+    {
+        if (!ZoomBooking::lockMeeting($id)) {
+            return ['ok' => false, 'error' => 'มีผู้ดำเนินการกับรายการนี้อยู่ กรุณาลองอีกครั้ง'];
+        }
+        try {
+            return $this->transaction(static function () use ($id, $officer, $accountId): array {
+                $booking = ZoomBooking::find($id);
+                if ($booking === null || !self::canMove($booking)) {
+                    return ['ok' => false, 'error' => 'รายการนี้เปลี่ยนบัญชีไม่ได้แล้ว'];
+                }
+                $free = array_column(ZoomAccount::free($booking['date'], $booking['start'], $booking['end'], $id), 'name', 'id');
+                if (!isset($free[$accountId]) || !ZoomBooking::moveTo($id, $accountId)) {
+                    return ['ok' => false, 'error' => 'บัญชีที่เลือกไม่ว่างในช่วงเวลานี้'];
+                }
+                ZoomBooking::log($id, $officer->id, 'account_changed', $booking['account_name'] . ' → ' . $free[$accountId]);
+                return ['ok' => true];
+            });
+        } finally {
+            ZoomBooking::unlockMeeting($id);
+        }
+    }
+
+    /** Create the meeting through the API. Safe to press again after a failure. @return array{ok: bool, error?: string, warning?: string} */
     public function createMeeting(int $id, User $officer): array
     {
         return $this->withMeeting($id, function (array $booking) use ($id, $officer): array {
@@ -125,8 +160,77 @@ final class ZoomService
             }
             ZoomBooking::saveLink($id, $meeting['url'], $meeting['id'], $meeting['passcode'], true);
             ZoomBooking::log($id, $officer->id, 'link_created');
+            $booking = ZoomBooking::find($id);
+            if (self::hasHostKey($booking)) {
+                try {
+                    $this->assignHostKey($booking, $officer);
+                } catch (RuntimeException $e) {
+                    return ['ok' => true, 'warning' => 'สร้างห้องแล้ว แต่ยังไม่ได้ Host Key: ' . $e->getMessage()];
+                }
+            }
             return ['ok' => true];
         });
+    }
+
+    /** Meetings made by the system have a host key until they end. @param array<string, mixed> $booking */
+    public static function hasHostKey(array $booking): bool
+    {
+        return config('zoom.host_key') && self::canAutoCreate($booking) && $booking['status'] === 'approved' && $booking['is_auto'] && !self::ended($booking);
+    }
+
+    /** Ask again when approval could not get a key; an officer may also replace a key that does not work. @return array{ok: bool, error?: string} */
+    public function issueHostKey(int $id, User $user): array
+    {
+        $booking = ZoomBooking::find($id);
+        if ($booking === null || !self::canView($booking, $user)) {
+            return ['ok' => false, 'error' => 'ไม่พบรายการจอง'];
+        }
+        if (!self::hasHostKey($booking) || ($booking['host_key'] !== null && $user->role !== 'officer')) {
+            return ['ok' => false, 'error' => 'ขอ Host Key ใหม่ไม่ได้ กรุณาแจ้งเจ้าหน้าที่'];
+        }
+        try {
+            $this->assignHostKey($booking, $user, $booking['host_key'] !== null);
+            return ['ok' => true];
+        } catch (ZoomMeetingRunning $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        } catch (RuntimeException $e) {
+            return ['ok' => false, 'error' => $user->role === 'officer' ? $e->getMessage() : 'ขอ Host Key ไม่สำเร็จ กรุณาลองอีกครั้งหรือแจ้งเจ้าหน้าที่'];
+        }
+    }
+
+    /**
+     * Zoom keeps one key per host and refuses to change it once a meeting has started. So the key is fixed at approval:
+     * a fresh one when nobody else is waiting for this host, otherwise the key the others already hold.
+     * @param array<string, mixed> $booking
+     */
+    private function assignHostKey(array $booking, User $user, bool $renew = false): void
+    {
+        $id = (int) $booking['id'];
+        $email = (string) $booking['host_email'];
+        if (!ZoomBooking::lockHost($email)) {
+            throw new RuntimeException('ระบบกำลังตั้ง Host Key ของบัญชีนี้อยู่ กรุณาลองอีกครั้ง');
+        }
+        try {
+            $key = $renew ? null : ZoomBooking::activeHostKey($email, $id);
+            if ($key === null) {
+                $key = (string) random_int(100000, 999999);
+                try {
+                    $this->api->setHostKey($email, $key);
+                } catch (ZoomMeetingRunning $e) {
+                    $key = ($renew ? null : ZoomBooking::lastHostKey($email)) ?? throw $e;
+                }
+            }
+            ZoomBooking::saveHostKey($id, $key);
+            if ($renew) {
+                ZoomBooking::replaceHostKey($email, $key);
+            }
+            ZoomBooking::log($id, $user->id, 'host_key_issued');
+        } catch (RuntimeException $e) {
+            ZoomBooking::log($id, $user->id, 'host_key_failed', $e->getMessage());
+            throw $e;
+        } finally {
+            ZoomBooking::unlockHost($email);
+        }
     }
 
     /** The officer pastes a link made in Zoom. @return array{ok: bool, error?: string} */
@@ -202,7 +306,7 @@ final class ZoomService
         return $result;
     }
 
-    /** Run $work on an approved, unfinished booking while holding its lock, then mail the link. @return array{ok: bool, error?: string} */
+    /** Run $work on an approved, unfinished booking while holding its lock, then mail the link. @return array{ok: bool, error?: string, warning?: string} */
     private function withMeeting(int $id, callable $work): array
     {
         if (!ZoomBooking::lockMeeting($id)) {

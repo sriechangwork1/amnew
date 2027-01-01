@@ -67,6 +67,7 @@ final class MailService
                 . '<p>ลิงก์: <a href="' . e($b['join_url']) . '">' . e($b['join_url']) . '</a></p>'
                 . ($b['meeting_id'] ? '<p>Meeting ID: ' . e($b['meeting_id']) . '</p>' : '')
                 . ($b['passcode'] ? '<p>รหัสผ่าน: ' . e($b['passcode']) . '</p>' : '')
+                . (ZoomService::hasHostKey($b) ? '<p>เลข Host Key สำหรับเป็นโฮสต์ ดูได้ที่ <a href="' . e(url('/zoom/' . $b['id'])) . '">หน้ารายละเอียดการจอง</a></p>' : '')
                 . ($b['remark'] ? '<p>หมายเหตุ: ' . e($b['remark']) . '</p>' : ''),
         );
     }

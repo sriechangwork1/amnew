@@ -1,5 +1,5 @@
 <?php
-/** @var array $b @var bool $isOfficer @var bool $canCancel @var bool $ended @var bool $canAuto @var array $logs @var array $old */
+/** @var array $b @var bool $isOfficer @var bool $canCancel @var bool $ended @var bool $canAuto @var array $freeAccounts @var bool $hasKey @var array $logs @var array $old */
 $value = static fn (string $key): string => (string) ($old[$key] ?? $b[$key] ?? '');
 $linkOpen = $isOfficer && $b['status'] === 'approved' && !$ended && !$b['is_auto']; ?>
 <div class="row g-4">
@@ -21,6 +21,24 @@ $linkOpen = $isOfficer && $b['status'] === 'approved' && !$ended && !$b['is_auto
                         <?php if ($b['passcode']): ?><div>รหัสผ่าน: <strong><?= e($b['passcode']) ?></strong></div><?php endif; ?>
                     <?php else: ?>
                         <i class="fa-solid fa-hourglass-half me-1"></i> <?= $ended ? 'รายการนี้ไม่มีลิงก์' : 'อนุมัติแล้ว กำลังรอลิงก์ประชุม' ?>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+            <?php if ($hasKey): ?>
+                <div class="zoom-link mb-4">
+                    <h3 class="panel-title mb-2"><i class="fa-solid fa-key me-1"></i> Host Key</h3>
+                    <?php if ($b['host_key']): ?>
+                        <div class="d-flex flex-wrap align-items-center gap-3">
+                            <strong class="fs-3"><?= e($b['host_key']) ?></strong>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-copy="<?= e($b['host_key']) ?>"><i class="fa-regular fa-copy me-1"></i> <span>คัดลอก</span></button>
+                        </div>
+                        <div class="small">เข้าห้องประชุม แล้วเปิด Participants (ผู้เข้าร่วม) &gt; Claim Host กรอกเลขนี้ อย่าส่งต่อให้ผู้เข้าประชุมคนอื่น</div>
+                    <?php else: ?>
+                        <div class="small">ยังไม่ได้ Host Key กรุณากดขอก่อนเริ่มประชุม</div>
+                    <?php endif; ?>
+                    <?php if (!$b['host_key'] || $isOfficer): ?>
+                        <form method="post" class="mt-2" action="<?= e(url("/zoom/{$b['id']}/host-key")) ?>" <?= $b['host_key'] ? 'data-confirm="เลขเดิมของบัญชีนี้จะใช้ไม่ได้ และทุกการจองที่รอใช้บัญชีนี้จะเห็นเลขใหม่ ยืนยันหรือไม่?"' : '' ?>><?= csrf_field() ?>
+                            <button class="btn btn-sm <?= $b['host_key'] ? 'btn-outline-secondary' : 'btn-primary' ?>"><?= $b['host_key'] ? 'เลขใช้ไม่ได้ เปลี่ยนเลขใหม่' : 'ขอรับ Host Key' ?></button></form>
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
@@ -67,6 +85,14 @@ $linkOpen = $isOfficer && $b['status'] === 'approved' && !$ended && !$b['is_auto
         <?php endif; ?>
         <section class="panel">
             <h3 class="panel-title mb-3">การดำเนินการ</h3>
+            <?php if (array_diff(array_column($freeAccounts, 'id'), [$b['account_id']]) !== []): ?>
+                <form method="post" action="<?= e(url("/zoom/{$b['id']}/account")) ?>" class="mb-3"><?= csrf_field() ?>
+                    <label class="form-label fw-medium" for="account_id">บัญชี Zoom ที่ว่าง</label>
+                    <div class="d-flex gap-2">
+                        <select id="account_id" name="account_id" class="form-select"><?php foreach ($freeAccounts as $a): ?><option value="<?= (int) $a['id'] ?>" <?= $a['id'] === $b['account_id'] ? 'selected' : '' ?>><?= e($a['name']) ?></option><?php endforeach; ?></select>
+                        <button class="btn btn-outline-primary">เปลี่ยน</button>
+                    </div></form>
+            <?php endif; ?>
             <?php if ($isOfficer && $b['status'] === 'pending'): ?>
                 <button type="button" class="btn btn-success w-100 mb-2" data-decide="approve" data-action="<?= e(url("/zoom/{$b['id']}/approve")) ?>">อนุมัติ<?= $canAuto ? 'และสร้างห้อง' : '' ?></button>
                 <button type="button" class="btn btn-outline-danger w-100 mb-2" data-decide="reject" data-action="<?= e(url("/zoom/{$b['id']}/reject")) ?>">ไม่อนุมัติ</button>
